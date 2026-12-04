@@ -111,9 +111,15 @@ class DemoDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must both be positive"):
             generate_demo_data(n_customers=0)
 
-    def test_generator_capacity_supports_two_open_store_scenario(self):
-        customers, stores = generate_demo_data(100, 20, seed=13)
-        validate_instance_capacity(customers, stores, max_open_stores=2)
+    def test_generator_capacity_produces_binding_per_store_limits(self):
+        for n_stores in (10, 20):
+            customers, stores = generate_demo_data(100, n_stores, seed=13)
+            total_demand = sum(c["demand"] for c in customers)
+            max_cap = max(s["capacity"] for s in stores)
+            self.assertLess(max_cap, 0.5 * total_demand)
+            with self.assertRaisesRegex(InputValidationError, "capacity"):
+                validate_instance_capacity(customers, stores, max_open_stores=2)
+            validate_instance_capacity(customers, stores, max_open_stores=max(3, n_stores // 3) + 1)
 
     def test_generated_rows_match_upload_validators(self):
         customers, stores = generate_demo_data(20, 6, seed=9)

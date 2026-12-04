@@ -52,6 +52,18 @@ class CoverageGeometryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             uncovered_road_gap_geojson((13.1, 13.0, 80.2, 80.3), [])
 
+    def test_road_gap_unions_multiple_store_isochrones(self):
+        west_half = {
+            "type": "Polygon",
+            "coordinates": [[[80.19, 12.99], [80.255, 12.99], [80.255, 13.11], [80.19, 13.11], [80.19, 12.99]]],
+        }
+        east_half = {
+            "type": "Polygon",
+            "coordinates": [[[80.245, 12.99], [80.31, 12.99], [80.31, 13.11], [80.245, 13.11], [80.245, 12.99]]],
+        }
+        result = uncovered_road_gap_geojson((13.0, 13.1, 80.2, 80.3), [west_half, east_half])
+        self.assertEqual(result["features"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -214,7 +214,7 @@ def generate_demo_data(n_customers=1000, n_stores=20, seed=42, bounds=DEFAULT_CH
         })
 
     total_demand = sum(customer["demand"] for customer in customers)
-    capacity_per_store = math.ceil(total_demand / min(n_stores, 2) * 1.1)
+    base_cap = total_demand / max(3, n_stores // 3) * 1.15
     stores = []
     for index in range(n_stores):
         center_lat, center_lon = centers[index % len(centers)]
@@ -225,7 +225,7 @@ def generate_demo_data(n_customers=1000, n_stores=20, seed=42, bounds=DEFAULT_CH
             "latitude": round(latitude, 6),
             "longitude": round(longitude, 6),
             "fixed_cost": float(rng.randint(1200, 3200)),
-            "capacity": float(capacity_per_store),
+            "capacity": float(math.ceil(base_cap * rng.uniform(0.85, 1.25))),
         })
 
     return customers, stores

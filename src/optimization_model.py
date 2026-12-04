@@ -293,6 +293,7 @@ def solve_location_model(
         if cumulative + 1e-9 >= total_demand:
             break
     if min_stores_needed > 1:
+        # P < min_stores_needed is already caught by the upfront feasibility check
         solver.Add(solver.Sum(open_variables) >= min_stores_needed)
 
     objective = solver.Objective()
@@ -391,7 +392,7 @@ def solve_location_model(
     objective_value = objective.Value()
     best_bound = objective.BestBound()
     relative_gap = None
-    if mapped_status == "FEASIBLE_LIMIT" and math.isfinite(best_bound):
+    if math.isfinite(best_bound):
         relative_gap = max(0.0, objective_value - best_bound) / max(abs(objective_value), 1e-9)
 
     return OptimizationResult(

@@ -132,6 +132,19 @@ class LocationModelTests(unittest.TestCase):
         self.assertEqual(result.status, "OPTIMAL")
         self.assertEqual(result.open_store_ids, ["near"])
 
+    def test_populates_relative_gap_when_best_bound_is_finite(self):
+        result = solve_location_model(
+            self.customers,
+            self.stores,
+            max_distance_km=10,
+            transport_cost_per_order_km=1,
+            distance_matrix_km=[[1, 5]],
+        )
+        self.assertEqual(result.status, "OPTIMAL")
+        self.assertIsNotNone(result.best_bound)
+        self.assertIsNotNone(result.relative_gap)
+        self.assertGreaterEqual(result.relative_gap, 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

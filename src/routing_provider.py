@@ -83,7 +83,8 @@ class OpenRouteServiceClient:
                 return self._request_json(path, payload), None
             except HTTPError as error:
                 status, message = self._http_error_status(error)
-                return None, RoutingResult(status=status, message=message)
+                if error.code not in (429, 502, 503, 504):
+                    return None, RoutingResult(status=status, message=message)
             except URLError as error:
                 if isinstance(error.reason, TimeoutError):
                     status, message = "API_TIMEOUT", "Routing request timed out."

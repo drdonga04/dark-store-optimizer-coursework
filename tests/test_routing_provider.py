@@ -61,10 +61,53 @@ class RoutingProviderTests(unittest.TestCase):
 
     def test_rate_limit_has_explicit_status_and_no_partial_matrix(self):
         fake = FakeRequester([HTTPError("url", 429, "limited", {}, None)])
-        client = OpenRouteServiceClient("dummy", max_total_elements=20, request_json=fake)
+        client = OpenRouteServiceClient("dummy", max_total_elements=20, max_retries=0, request_json=fake)
         result = client.fetch_distance_matrix(self.customers, self.stores, max_distance_km=1)
         self.assertEqual(result.status, "API_LIMIT_REACHED")
         self.assertIsNone(result.distance_matrix_km)
+
+    def test_rate_limit_429_is_retried_with_backoff_then_succeeds(self):
+        fake = FakeRequester([
+            HTTPError("url", 429, "limited", {}, None),
+            HTTPError("url", 429, "limited", {}, None),
+            {"distances": [[0.0, 0.2]]},
+            {"distances": [[0.1, 0.0]]},
+        ])
+        sleep_calls = []
+        client = OpenRouteServiceClient(
+            "dummy",
+            max_elements_per_request=10,
+            max_total_elements=20,
+            max_retries=2,
+            retry_backoff_seconds=0.5,
+            request_json=fake,
+            sleep=sleep_calls.append,
+        )
+        result = client.fetch_distance_matrix(self.customers[:2], self.stores, max_distance_km=1)
+        self.assertEqual(result.status, "OPTIMAL")
+        self.assertEqual(sleep_calls, [0.5, 1.0])
+        self.assertEqual(len(fake.calls), 4)
+
+    def test_transient_503_is_retried_then_succeeds(self):
+        fake = FakeRequester([
+            HTTPError("url", 503, "unavailable", {}, None),
+            {"distances": [[0.0, 0.2]]},
+            {"distances": [[0.1, 0.0]]},
+        ])
+        sleep_calls = []
+        client = OpenRouteServiceClient(
+            "dummy",
+            max_elements_per_request=10,
+            max_total_elements=20,
+            max_retries=2,
+            retry_backoff_seconds=0.25,
+            request_json=fake,
+            sleep=sleep_calls.append,
+        )
+        result = client.fetch_distance_matrix(self.customers[:2], self.stores, max_distance_km=1)
+        self.assertEqual(result.status, "OPTIMAL")
+        self.assertEqual(sleep_calls, [0.25])
+        self.assertEqual(len(fake.calls), 3)
 
     def test_transient_timeout_is_retried_then_succeeds(self):
         fake = FakeRequester([

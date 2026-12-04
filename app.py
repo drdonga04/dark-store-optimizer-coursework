@@ -59,6 +59,16 @@ def _cached_demo_data(customer_count, store_count, seed, bounds):
     return generate_demo_data(customer_count, store_count, seed=seed, bounds=bounds)
 
 
+@st.cache_data(show_spinner=False)
+def _cached_validate_customers_csv(raw_bytes, bounds=None):
+    return validate_customers_csv(raw_bytes, bounds=bounds)
+
+
+@st.cache_data(show_spinner=False)
+def _cached_validate_stores_csv(raw_bytes, bounds=None):
+    return validate_stores_csv(raw_bytes, bounds=bounds)
+
+
 def _get_secret_key():
     try:
         return st.secrets.get("ORS_API_KEY", "") or os.getenv("ORS_API_KEY", "")
@@ -93,7 +103,7 @@ def _show_examples(workflow):
             customer_path.read_bytes(),
             file_name=customer_path.name,
             mime="text/csv",
-            width="stretch",
+            use_container_width=True,
         )
     with col_b:
         st.download_button(
@@ -101,7 +111,7 @@ def _show_examples(workflow):
             store_path.read_bytes(),
             file_name=store_path.name,
             mime="text/csv",
-            width="stretch",
+            use_container_width=True,
         )
 
 
@@ -111,14 +121,14 @@ def _collect_inputs(workflow, source, bounds, customer_count, store_count, seed,
     if source == "Example CSVs":
         customer_path, store_path = EXAMPLE_FILES[workflow]
         return (
-            validate_customers_csv(customer_path.read_bytes(), bounds=bounds),
-            validate_stores_csv(store_path.read_bytes(), bounds=bounds),
+            _cached_validate_customers_csv(customer_path.read_bytes(), bounds=bounds),
+            _cached_validate_stores_csv(store_path.read_bytes(), bounds=bounds),
         )
     if uploaded_customers is None or uploaded_stores is None:
         raise InputValidationError(["Upload both a customer CSV and a candidate-store CSV."])
     return (
-        validate_customers_csv(uploaded_customers.getvalue(), bounds=bounds),
-        validate_stores_csv(uploaded_stores.getvalue(), bounds=bounds),
+        _cached_validate_customers_csv(uploaded_customers.getvalue(), bounds=bounds),
+        _cached_validate_stores_csv(uploaded_stores.getvalue(), bounds=bounds),
     )
 
 
@@ -154,7 +164,8 @@ def _add_customer_layers(map_object, customers, show_heatmap, heatmap_metric, sh
             name="Customer locations",
             options={"chunkedLoading": True, "disableClusteringAtZoom": 15},
         )
-        for customer in customers[:500]:
+        step = max(1, len(customers) // 500)
+        for customer in customers[::step][:500]:
             tooltip = (
                 f"Customer {customer['customer_id']} | "
                 f"{customer['demand']:g} orders/day"
@@ -186,7 +197,6 @@ def _add_customer_layers(map_object, customers, show_heatmap, heatmap_metric, sh
                 continue
             center_lat = sum(row["latitude"] for row in rows) / len(rows)
             center_lon = sum(row["longitude"] for row in rows) / len(rows)
-            demand = sum(row["demand"] for row in rows)
             cluster_circ = folium.Circle(
                 [center_lat, center_lon],
                 radius=650,
@@ -216,6 +226,7 @@ def _build_map(
     show_cluster_outlines,
     show_assignments,
     isochrone_geojson=None,
+    open_isochrones=None,
     is_dark=False,
     collapse_layers=True,
     center_on_store=False,
@@ -230,9 +241,8 @@ def _build_map(
         map_center = [sel_store_loc["latitude"], sel_store_loc["longitude"]]
         map_zoom = 12
     else:
-        map_state = st.session_state.get("map_view", {})
-        map_center = map_state.get("center", center)
-        map_zoom = map_state.get("zoom", 11)
+        map_center = center
+        map_zoom = 11
 
     map_object = folium.Map(
         location=map_center,
@@ -380,9 +390,9 @@ def _build_map(
                 ).add_to(map_object)
         except (ValueError, TypeError):
             pass
-    elif distance_mode == "Road distance" and isochrone_geojson:
+    elif distance_mode == "Road distance" and open_isochrones:
         try:
-            road_gaps = uncovered_road_gap_geojson(bounds, [isochrone_geojson])
+            road_gaps = uncovered_road_gap_geojson(bounds, open_isochrones)
             if road_gaps["features"]:
                 folium.GeoJson(
                     road_gaps,
@@ -700,7 +710,20 @@ def _build_map(
                 }}
             }}
 
-            map.on('mousemove', checkProximity);
+            var pendingMouseEvent = null;
+            var rafPending = false;
+            map.on('mousemove', function(e) {{
+                pendingMouseEvent = e;
+                if (!rafPending) {{
+                    rafPending = true;
+                    requestAnimationFrame(function() {{
+                        rafPending = false;
+                        if (pendingMouseEvent) {{
+                            checkProximity(pendingMouseEvent);
+                        }}
+                    }});
+                }}
+            }});
             map.on('move', updateReticle);
             map.on('zoom', updateReticle);
             map.on('mouseout', function() {{
@@ -715,6 +738,7 @@ def _build_map(
                         if (layer.options && layer.options.className === 'store-marker-circle') {{
                             var latlng = layer.getLatLng();
                             if (Math.abs(latlng.lat - activeTarget.lat) < 0.0001 && Math.abs(latlng.lng - activeTarget.lng) < 0.0001) {{
+                                layer.fire('click', e);
                                 layer.openPopup();
                             }}
                         }}
@@ -872,20 +896,26 @@ def _render_store_directory(stores, result, selected_store_id, is_dark=False, ke
             c_info, c_btn = st.columns([4.2, 1.2])
             with c_info:
                 if is_open:
+                    if load <= 1e-9:
+                        status_badge = "🟡 Open Standby (0 orders assigned)"
+                        badge_color = "#eab308" if is_dark else "#ca8a04"
+                    else:
+                        status_badge = "🟢 Open Dark Store"
+                        badge_color = open_color
                     hud_card = (
                         f"<div style='background:{active_bg};border:1.5px solid {active_border};border-radius:8px;padding:8px 12px;margin-bottom:6px;'>"
                         f"<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;'>"
-                        f"<span style='font-weight:700;font-size:13px;color:{open_color};'>🟢 Open Dark Store &mdash; <b>{s_id}</b>"
+                        f"<span style='font-weight:700;font-size:13px;color:{badge_color};'>{status_badge} &mdash; <b>{s_id}</b>"
                         f"{' &nbsp;<span style=\"color:#38bdf8;font-size:11px;font-weight:600;\">[VIEWING ON MAP]</span>' if is_curr_selected else ''}</span>"
                         f"<span style='font-size:11.5px;color:{sub_color};'>Fixed Lease: <b>₹{s['fixed_cost']:,.0f}/day</b></span>"
                         f"</div>"
                         f"<div style='display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:4px;color:{text_color};'>"
                         f"<span>Capacity: <b>{cap:,.0f} ord/d</b></span>"
                         f"<span>Assigned: <b>{load:,.0f} ord/d</b></span>"
-                        f"<span>Utilization: <b style='color:{open_color};'>{util_pct}%</b></span>"
+                        f"<span>Utilization: <b style='color:{badge_color};'>{util_pct}%</b></span>"
                         f"</div>"
                         f"<div style='background:{bar_bg};border-radius:4px;height:6px;overflow:hidden;'>"
-                        f"<div style='background:{open_color};width:{min(util_pct, 100)}%;height:100%;'></div>"
+                        f"<div style='background:{badge_color};width:{min(util_pct, 100)}%;height:100%;'></div>"
                         f"</div>"
                         f"</div>"
                     )
@@ -1042,10 +1072,6 @@ def _render_sensitivity_plot(sensitivity_results, is_dark=False):
         pareto_p_set = {item.p_value for item in pareto_items}
         best_profit_item = max(feasible, key=lambda item: item.result.profit or -float("inf"))
         min_feasible_p = min(item.p_value for item in feasible)
-        best_avg_dist = min(
-            (item.result.average_distance_km for item in feasible if item.result.average_distance_km is not None),
-            default=0.0,
-        )
 
         open_store_counts = [len(item.result.open_store_ids) for item in feasible]
         unique_counts = set(open_store_counts)
@@ -1214,7 +1240,7 @@ def _render_sensitivity_plot(sensitivity_results, is_dark=False):
                 font={"color": text_color},
                 legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1, "font": {"color": text_color}},
             )
-            st.plotly_chart(fig_pareto, width="stretch", theme=None)
+            st.plotly_chart(fig_pareto, use_container_width=True, theme=None)
             st.caption("Configurations on the frontier line are mathematically non-dominated: no alternative setup achieves lower transport cost without additional fixed store investment.")
 
         with tab_profit:
@@ -1252,7 +1278,7 @@ def _render_sensitivity_plot(sensitivity_results, is_dark=False):
                 plot_bgcolor=bg_plot,
                 font={"color": text_color},
             )
-            st.plotly_chart(fig_profit, width="stretch", theme=None)
+            st.plotly_chart(fig_profit, use_container_width=True, theme=None)
 
         with tab_distance:
             fig_dist = go.Figure()
@@ -1288,7 +1314,7 @@ def _render_sensitivity_plot(sensitivity_results, is_dark=False):
                 plot_bgcolor=bg_plot,
                 font={"color": text_color},
             )
-            st.plotly_chart(fig_dist, width="stretch", theme=None)
+            st.plotly_chart(fig_dist, use_container_width=True, theme=None)
 
         with tab_breakdown:
             fig_cost = go.Figure()
@@ -1329,7 +1355,7 @@ def _render_sensitivity_plot(sensitivity_results, is_dark=False):
                 font={"color": text_color},
                 legend={"font": {"color": text_color}},
             )
-            st.plotly_chart(fig_cost, width="stretch", theme=None)
+            st.plotly_chart(fig_cost, use_container_width=True, theme=None)
 
     st.subheader("Scenario Summary Table")
     _render_scenario_table(sensitivity_results, pareto_p_set if feasible else set(), is_dark=is_dark)
@@ -1457,10 +1483,13 @@ def _render_saved_results(is_dark=False):
     _render_store_directory(stores, result, selected_store_id, is_dark=is_dark, key_prefix="main_dir")
 
     isochrone = None
+    isochrone = None
+    open_isochrones = []
     isochrone_message = None
     if mode_label == "Road distance":
         cache = st.session_state.setdefault("isochrones", {})
         isochrone = cache.get((selected_store_id, max_distance))
+        open_isochrones = [cache[(sid, max_distance)] for sid in open_ids if (sid, max_distance) in cache]
         if isochrone is None:
             if st.button("Load road reachable area", key=f"load_isochrone_{selected_store_id}"):
                 client = saved.get("routing_client")
@@ -1487,7 +1516,7 @@ def _render_saved_results(is_dark=False):
     heatmap_metric = st.radio("Heat intensity", ("Orders per day", "Customer count"), horizontal=True) if show_heatmap else "Orders per day"
     show_customers = st.checkbox("Customer markers", value=len(customers) <= 250)
     if show_customers and len(customers) > 500:
-        st.caption("Displaying first 500 customer markers for responsiveness. The heatmap visualizes aggregate customer density.")
+        st.caption("Displaying 500 uniformly sampled customer markers for responsiveness. The heatmap visualizes aggregate customer density.")
     show_clusters = st.checkbox("Demand cluster outlines", value=False)
     show_assignments = st.checkbox("Assignments to selected store", value=False)
     collapse_map_menu = st.checkbox(
@@ -1509,6 +1538,7 @@ def _render_saved_results(is_dark=False):
         show_cluster_outlines=show_clusters,
         show_assignments=show_assignments,
         isochrone_geojson=isochrone,
+        open_isochrones=open_isochrones,
         is_dark=is_dark,
         collapse_layers=collapse_map_menu,
         center_on_store=lock_view,
@@ -1522,7 +1552,7 @@ def _render_saved_results(is_dark=False):
     )
 
     if distance_mode == "Road distance":
-        st.caption("Road coverage areas are requested for the selected store. Customers with no eligible route are marked; a full road-network uncovered-area polygon is not computed.")
+        st.caption("Uncovered road-network gaps reflect loaded open-store isochrones. Customers with no eligible route are marked.")
     elif result and result.status == "INFEASIBLE" and not result.unserviceable_customer_ids:
         st.caption("This infeasibility is caused by capacity or the facility limit, not by a geographic coverage gap.")
 
@@ -2467,19 +2497,19 @@ def run_app():
         customer_count = st.sidebar.number_input("Customers", min_value=10, max_value=10000, value=500, step=100)
         store_count = st.sidebar.number_input("Candidate stores", min_value=2, max_value=50, value=20, step=1)
     elif source == "Example CSVs":
-        customer_count = len(validate_customers_csv(customer_example.read_bytes(), bounds=None))
-        store_count = len(validate_stores_csv(store_example.read_bytes(), bounds=None))
+        customer_count = len(_cached_validate_customers_csv(customer_example.read_bytes(), bounds=None))
+        store_count = len(_cached_validate_stores_csv(store_example.read_bytes(), bounds=None))
     else:
         customer_count = 10000
         if uploaded_customers is not None:
             try:
-                customer_count = len(validate_customers_csv(uploaded_customers.getvalue(), bounds=None))
+                customer_count = len(_cached_validate_customers_csv(uploaded_customers.getvalue(), bounds=None))
             except InputValidationError:
                 pass
         store_count = 50
         if uploaded_stores is not None:
             try:
-                store_count = len(validate_stores_csv(uploaded_stores.getvalue(), bounds=None))
+                store_count = len(_cached_validate_stores_csv(uploaded_stores.getvalue(), bounds=None))
             except InputValidationError:
                 pass
 
@@ -2619,7 +2649,7 @@ def run_app():
     st.caption(f"Example customer file: `{customer_example.name}` | Store file: `{store_example.name}`")
 
     with st.sidebar:
-        run_clicked = st.button("Run optimization" if workflow == "Optimizer run" else "Run sensitivity analysis", type="primary", width="stretch")
+        run_clicked = st.button("Run optimization" if workflow == "Optimizer run" else "Run sensitivity analysis", type="primary", use_container_width=True)
 
     if run_clicked:
         try:
