@@ -19,12 +19,10 @@ An Operations Research (OR) and geospatial platform for quick-commerce dark stor
 ## Visual Overview
 
 ### Geospatial Coverage & Store Allocation Map
-<!-- Replace with actual screenshot path once captured, e.g. docs/images/map_view.png -->
-![Geospatial Coverage Map Placeholder](docs/images/map_screenshot.png)
+![Geospatial Coverage & Store Allocation Map](docs/images/map_screenshot.jpg)
 
 ### Cost vs. Service Trade-Off (Pareto Frontier)
-<!-- Replace with actual screenshot path once captured, e.g. docs/images/pareto_frontier.png -->
-![Pareto Frontier Placeholder](docs/images/pareto_frontier.png)
+![Pareto Frontier: Fixed Store Investment vs. Customer Delivery Cost](docs/images/pareto_frontier.png)
 
 ---
 
